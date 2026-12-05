@@ -1,0 +1,6 @@
+- insert:
+    - id: workspace-archive-age
+      name: 'dsh-workspace-archive-age'
+      config:
+        defaultArchiveAgeHours: 24
+        archiveAgeHours: {}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Per-workspace one-click archive",
+    "description": "Adds a Settings section that sets an idle-age threshold per workspace — a shared default plus an override for each one — then archives or restores that workspace's conversations in one click, listing exactly which sessions qualify and how long each has been idle.",
+    "detail": "docs/DETAIL.md"
+  }
+}
