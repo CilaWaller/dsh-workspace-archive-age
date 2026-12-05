@@ -69,6 +69,39 @@ for (const [label, file] of [['client', 'client.js'], ['host', 'index.js']]) {
   ok(label + ': ' + (declared.length ? declared.join(', ') : 'no service inject needed'));
 }
 
+// A bare `ctx` only exists inside apply's parameter scope. A factory-level
+// helper or component that reads `ctx.workspaces` compiles fine and passes
+// every inject check, then throws `ReferenceError: ctx is not defined` at
+// render time — which is how the settings section once went blank while its
+// nav row kept working. Everything outside apply must go through the
+// module-level handle (hostCtx in the client) instead.
+console.log('== bare ctx outside apply ==');
+{
+  const src = read('client.js');
+  const stripped = stripComments(src);
+  const at = stripped.indexOf('apply(ctx)');
+  if (at < 0) bad('client.js has no apply(ctx) entry point');
+  else {
+    // Brace-match apply's body so the check covers the whole function.
+    const open = stripped.indexOf('{', at);
+    let depth = 0;
+    let end = -1;
+    for (let i = open; i < stripped.length; i++) {
+      if (stripped[i] === '{') depth++;
+      else if (stripped[i] === '}') { depth--; if (depth === 0) { end = i; break; } }
+    }
+    if (end < 0) bad('could not find the end of apply(ctx)');
+    else {
+      const outside = stripped.slice(0, at) + stripped.slice(end + 1);
+      const lines = outside.split('\n');
+      const hits = [];
+      outside.split('\n').forEach((l, i) => { if (/\bctx\./.test(l)) hits.push((i + 1) + ': ' + l.trim().slice(0, 90)); });
+      if (hits.length) bad('bare ctx outside apply (use the hostCtx handle):\n         ' + hits.join('\n         '));
+      else ok('no bare ctx outside apply(ctx)');
+    }
+  }
+}
+
 console.log('== remote surface ==');
 const methodsSrc = read('methods.js');
 const clientSrc = read('client.js');
@@ -156,6 +189,78 @@ for (const loc of ['en', 'zh']) {
   if (!meta || !meta.title || !meta.description || !meta.detail) bad('locale/' + loc + '.json lacks meta.title/description/detail');
   else if (!fs.existsSync(path.join(DIR, meta.detail))) bad('locale/' + loc + '.json points at a missing ' + meta.detail);
   else ok('locale/' + loc + ' -> ' + meta.detail);
+}
+
+console.log('== render smoke test ==');
+// The two defects static checks missed — the undeclared `remote` inject and
+// the bare `ctx` outside apply — both surfaced only when the section component
+// actually rendered. This executes apply() against a mock context and then
+// invokes every registered component with stubbed React hooks, so a render-time
+// throw fails here instead of on the user's machine.
+{
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect: () => {},
+    useMemo: (fn) => fn(),
+    useRef: (value) => ({ current: value }),
+    useCallback: (fn) => fn,
+  };
+  const registered = [];
+  const snapshot = (value) => ({ getSnapshot: () => value, subscribe: () => () => {} });
+  const mockCtx = {
+    locale: {
+      bind: () => () => undefined,
+      register: () => () => {},
+      subscribe: () => () => {},
+      getSnapshot: () => ({ revision: 1 }),
+    },
+    remote: { $mount: () => Promise.resolve(() => {}) },
+    effect: (fn) => { fn(); return () => {}; },
+    logger: { warn: () => {} },
+    get: () => undefined,
+    slots: {
+      inject: (key, cb) => { cb(); return () => {}; },
+      register: (options, component) => { registered.push({ options, component }); },
+      subscribe: () => () => {},
+      getVersion: () => 1,
+      entries: () => [],
+    },
+    workspaces: { list: snapshot({ items: [], archivedSessionIds: [], phase: 'ready' }) },
+    sessions: { list: snapshot({ ids: [], byId: {}, phase: 'ready' }) },
+  };
+
+  let registration = null;
+  const window = { __ModuleLoader__: { load: (r) => { registration = r; } } };
+  const require = (spec) => {
+    if (spec === 'react') return react;
+    throw new Error('unexpected module request: ' + spec);
+  };
+  try {
+    // The bundle registers synchronously through the captured loader.
+    const runner = new Function('window', 'require', read('client.js'));
+    runner(window, require);
+    if (!registration) bad('client.js never registered with the module loader');
+    else {
+      const face = registration.factory(require);
+      if (!face || typeof face.apply !== 'function') bad('factory did not return an apply()');
+      else {
+        face.apply(mockCtx);
+        if (registered.length === 0) bad('apply() registered no slot components');
+        for (const { options, component } of registered) {
+          try {
+            const element = component(options, {});
+            if (element === undefined || element === null) bad(options.name + ' rendered nothing');
+            else ok(options.name + ' renders against a mock context');
+          } catch (error) {
+            bad(options.name + ' throws at render time: ' + error.message);
+          }
+        }
+      }
+    }
+  } catch (error) {
+    bad('client bundle failed to load or apply: ' + error.message);
+  }
 }
 
 console.log(failed ? '\nRESULT: FAIL' : '\nRESULT: ALL OK');

@@ -369,14 +369,20 @@ window.__ModuleLoader__.load({
      * in a composition that ships the workspace controller without the UI.
      */
     function archiveFace() {
-      const ui = ctx.get('uiWorkspace');
-      return ui !== undefined && typeof ui.archiveSession === 'function' ? ui : ctx.workspaces;
+      // hostCtx, not ctx: this factory-level function runs during render,
+      // outside apply's parameter scope, where a bare `ctx` is an undeclared
+      // identifier — the blank-section defect. apply() sets hostCtx before
+      // any component can render.
+      const ui = hostCtx.get('uiWorkspace');
+      return ui !== undefined && typeof ui.archiveSession === 'function' ? ui : hostCtx.workspaces;
     }
 
     function WorkspaceArchiveSection() {
       useLocaleTick(locale);
-      const wsSnapshot = useSource(ctx.workspaces.list);
-      const sessionList = useSource(ctx.sessions.list);
+      // hostCtx, never a bare ctx: this component renders from the slot
+      // system, outside apply's scope, where `ctx` does not exist.
+      const wsSnapshot = useSource(hostCtx.workspaces.list);
+      const sessionList = useSource(hostCtx.sessions.list);
       const t = makeT(locale);
 
       const [selectedId, setSelectedId] = React.useState(undefined);
@@ -632,16 +638,6 @@ window.__ModuleLoader__.load({
     // `locale` is the shared module-scope handle apply() installs; components
     // read it through this slot, so no prop chain is needed.
     let locale = null;
-    const t = makeT({
-      bind: () => {
-        if (locale === null) {
-          // Before apply(): a caller that renders too early gets a loud
-          // failure instead of silent raw keys.
-          return () => { throw new Error('locale service is not available yet'); };
-        }
-        return locale.bind(NS);
-      },
-    });
 
     return {
       // 'remote' must be declared to reach ctx.remote at all — Cordis refuses
