@@ -1,7 +1,7 @@
 {
   "name": "dsh-workspace-archive-age",
-  "version": "1.3.0",
-  "description": "One-click archive/restore for DSH workspace conversations, with an idle-age threshold set per workspace. · 为每个工作区分别设定闲置归档阈值，一键归档或恢复该工作区的对话。",
+  "version": "1.4.0",
+  "description": "One-click archive/restore for DSH workspace conversations, with one configurable idle-age threshold. · 一键归档/恢复工作区对话，闲置阈值全局可配。",
   "type": "module",
   "main": "index.js",
   "license": "MIT",

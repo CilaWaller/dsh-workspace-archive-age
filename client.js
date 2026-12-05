@@ -2,20 +2,20 @@
  * Client half of dsh-workspace-archive-age.
  *
  * Registers one section into the Settings panel (`settings.section`, id
- * `workspace-archive`, plus a matching `settings.section.icon`). The section,
- * 「工作区归档」, sets an idle-age archive policy PER WORKSPACE — a shared
- * default plus an optional override for each workspace — then archives or
- * restores that workspace's conversations in one click:
+ * `workspace-archive-age`, plus a matching `settings.section.icon`).
  *
- *  - 一键归档: archive every member session that is NOT archived, NOT
- *    running, NOT a blank placeholder or subagent, and whose last activity is
- *    older than the workspace's effective threshold, by calling the built-in
- *    Workspace Controller archiveSession verb once per session. The Host
- *    still refuses any session it considers active, so a running session can
- *    never be archived.
- *  - 一键恢复: unarchive every archived member session of the workspace.
+ * The section, 「工作区归档」, does three things:
  *
- * The policy is read/written through the plugin's own Remote namespace
+ *  1. sets the idle-age threshold — how long a conversation must be idle
+ *     before one-click archive may take it (1 hour to 1 year, in hours or
+ *     days);
+ *  2. lists, for one chosen workspace, which conversations qualify
+ *     (idle past the threshold, not running, not a blank placeholder, not a
+ *     subagent) and which are already archived, each with its idle age;
+ *  3. archives every qualifying conversation in one click, or restores every
+ *     archived conversation of that workspace in one click.
+ *
+ * The threshold is read/written through the plugin's own Remote namespace
  * (`workspaceArchive`), mounted in ONE contribution: two `$mount` calls under
  * one package name fail and would take the whole chain down. The section
  * registers before the mount and never depends on its success, so a Host
@@ -40,18 +40,12 @@ window.__ModuleLoader__.load({
     const DICT_ZH = {
       'section.nav': '工作区归档',
       'section.title': '工作区一键归档',
-      'section.description': '为每个工作区分别设定「闲置多久才可一键归档」的阈值，再一键归档或恢复该工作区的对话。',
-      'default.label': '默认阈值',
-      'default.hint': '没有单独设定阈值的工作区使用这个值。',
-      'default.save': '保存默认',
-      'workspace.label': '「{name}」的阈值',
-      'workspace.follow': '跟随默认（{hours} 小时）',
-      'workspace.own': '已单独设定',
-      'workspace.save': '保存此工作区',
-      'workspace.reset': '恢复使用默认',
+      'section.description': '设定闲置多久之后，一键归档某个工作区里不再使用的对话；也可以一键恢复该工作区已归档的对话。',
+      'threshold.label': '归档时间外推',
+      'threshold.hint': '会话多久没有活跃才允许被一键归档。可按小时或天数设置（1 小时 ~ 1 年）。',
+      'threshold.save': '保存',
       'policy.saved': '已保存',
       'panel.workspace': '工作区',
-      'panel.summary': '共 {total} 个会话 · {candidates} 个可归档 · {archived} 个已归档',
       'candidates.title': '可归档（超过 {age} · 未运行）',
       'archived.title': '已归档（可恢复）',
       'action.archive': '一键归档',
@@ -62,7 +56,6 @@ window.__ModuleLoader__.load({
       'result.restored': '已恢复 {n} 个会话',
       'result.partial': '（共 {total} 个）',
       'result.failed': '{n} 个失败',
-      'progress.label': '{done} / {total}',
       'result.refused': '运行中被拒绝',
       'empty.noCandidates': '没有满足条件的会话',
       'empty.noArchived': '没有已归档会话',
@@ -71,25 +64,19 @@ window.__ModuleLoader__.load({
       'age.hours': '{n} 小时',
       'unit.day': '天',
       'unit.hour': '小时',
-      'save': '保存',
+      'progress.label': '{done} / {total}',
       'host.unavailable': '宿主配置服务未挂载，阈值暂时无法修改',
     };
 
     const DICT_EN = {
       'section.nav': 'Workspace archive',
       'section.title': 'One-click workspace archive',
-      'section.description': 'Set an idle-age threshold per workspace — a shared default plus an optional override for each one — then archive or restore that workspace\'s conversations in one click.',
-      'default.label': 'Default threshold',
-      'default.hint': 'Used by every workspace without a threshold of its own.',
-      'default.save': 'Save default',
-      'workspace.label': 'Threshold for "{name}"',
-      'workspace.follow': 'Following the default ({hours} hours)',
-      'workspace.own': 'Has its own threshold',
-      'workspace.save': 'Save this workspace',
-      'workspace.reset': 'Use the default again',
+      'section.description': 'Set how long a conversation must be idle before one-click archive may take it, then archive the unused conversations of one workspace in a click — or restore that workspace\'s archived ones.',
+      'threshold.label': 'Archive idle age',
+      'threshold.hint': 'How long a conversation must be idle before one-click archive may take it. Set it in hours or days (1 hour to 1 year).',
+      'threshold.save': 'Save',
       'policy.saved': 'Saved',
       'panel.workspace': 'Workspace',
-      'panel.summary': '{total} conversations · {candidates} archivable · {archived} archived',
       'candidates.title': 'Archivable (past {age} · not running)',
       'archived.title': 'Archived (restorable)',
       'action.archive': 'Archive now',
@@ -100,7 +87,6 @@ window.__ModuleLoader__.load({
       'result.restored': 'Restored {n} sessions',
       'result.partial': '(of {total})',
       'result.failed': '{n} failed',
-      'progress.label': '{done} / {total}',
       'result.refused': 'refused: still running',
       'empty.noCandidates': 'No sessions meet the conditions',
       'empty.noArchived': 'No archived sessions',
@@ -109,7 +95,7 @@ window.__ModuleLoader__.load({
       'age.hours': '{n} hours',
       'unit.day': 'days',
       'unit.hour': 'hours',
-      'save': 'Save',
+      'progress.label': '{done} / {total}',
       'host.unavailable': 'Host config service is not mounted; the threshold cannot be changed yet',
     };
 
@@ -188,7 +174,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * All three methods travel in ONE contribution.
+     * Both methods travel in ONE contribution.
      *
      * `$mount` registers the contribution with the client Typert registry,
      * which rejects a second contribution from the same `package` in the same
@@ -198,20 +184,15 @@ window.__ModuleLoader__.load({
      */
     const MOUNT_CONTRIBUTION = {
       package: 'dsh-workspace-archive-age',
-      descriptors: [
-        desc('getPolicy'),
-        desc('setDefault', [{ name: 'hours' }]),
-        desc('setWorkspace', [{ name: 'workspaceId' }, { name: 'hours' }]),
-      ],
+      descriptors: [desc('getThreshold'), desc('setThreshold', [{ name: 'hours' }])],
     };
 
     /** Set by apply(); the whole module shares this closure, so no window global. */
     let hostCtx = null;
 
-    const policyApi = () => {
+    const thresholdApi = () => {
       const api = hostCtx === null ? undefined : hostCtx.get('remote.workspaceArchive');
-      if (!api || typeof api.getPolicy !== 'function' || typeof api.setDefault !== 'function'
-        || typeof api.setWorkspace !== 'function') {
+      if (!api || typeof api.getThreshold !== 'function' || typeof api.setThreshold !== 'function') {
         return undefined;
       }
       return api;
@@ -244,9 +225,6 @@ window.__ModuleLoader__.load({
      * not freeze at the moment the panel was opened: without it, a Session
      * that crosses the line while the panel sits idle stays out of the list
      * until something else re-renders it.
-     *
-     * One minute is the finest grain the UI can show, so a tick per minute is
-     * both enough and cheap — the panel is a settings page, not a live view.
      */
     function useMinuteTick() {
       const [tick, setTick] = React.useState(0);
@@ -257,43 +235,37 @@ window.__ModuleLoader__.load({
       return tick;
     }
 
-    /** Normalise a policy snapshot from the Host. */
-    const normalizePolicy = (value) => ({
-      defaultHours: Number.isFinite(Number(value?.defaultHours)) && Number(value.defaultHours) >= 1
-        ? Math.floor(Number(value.defaultHours))
-        : DEFAULT_HOURS,
-      byWorkspace: (value && typeof value.byWorkspace === 'object' && value.byWorkspace !== null)
-        ? value.byWorkspace
-        : {},
-    });
-
-    /** Read the policy, re-reading whenever `reloadKey` changes. */
-    function usePolicy(reloadKey) {
-      const [state, setState] = React.useState({ policy: { defaultHours: DEFAULT_HOURS, byWorkspace: {} }, error: null });
+    /** Read the threshold, re-reading whenever `reloadKey` changes. */
+    function useThreshold(reloadKey) {
+      const [state, setState] = React.useState({ hours: DEFAULT_HOURS, error: null });
       React.useEffect(() => {
-        const api = policyApi();
+        const api = thresholdApi();
         if (api === undefined) {
-          setState({ policy: { defaultHours: DEFAULT_HOURS, byWorkspace: {} }, error: 'unmounted' });
+          setState({ hours: DEFAULT_HOURS, error: 'unmounted' });
           return;
         }
         let live = true;
-        api.getPolicy()
+        api.getThreshold()
           .then((result) => {
             if (!live) return;
-            setState({ policy: normalizePolicy(unwrap(result, 'getPolicy')), error: null });
+            const value = unwrap(result, 'getThreshold');
+            const hours = Number(value?.hours);
+            setState({
+              hours: Number.isFinite(hours) && hours >= 1 ? Math.floor(hours) : DEFAULT_HOURS,
+              error: null,
+            });
           })
           .catch((error) => {
             if (!live) return;
-            setState({ policy: { defaultHours: DEFAULT_HOURS, byWorkspace: {} }, error: String(error?.message ?? error) });
+            setState({ hours: DEFAULT_HOURS, error: String(error?.message ?? error) });
           });
         return () => { live = false; };
       }, [reloadKey]);
       return state;
     }
 
-    /** Number + unit editor with a Save button, shared by default and per-workspace rows. */
-    function ThresholdEditor({ t, label, hint, hours, saveLabel, onSave, onReset, resetLabel }) {
-      const [mode, setMode] = React.useState('preset');
+    /** Number + unit editor with a Save button. */
+    function ThresholdEditor({ t, hours, onSave }) {
       const [amount, setAmount] = React.useState('1');
       const [unit, setUnit] = React.useState('day');
       const [busy, setBusy] = React.useState(false);
@@ -319,7 +291,7 @@ window.__ModuleLoader__.load({
       };
 
       const save = () => {
-        const api = policyApi();
+        const api = thresholdApi();
         const next = toHours();
         if (api === undefined) {
           setNote({ kind: 'error', text: t('host.unavailable', null, '宿主配置服务未挂载，阈值暂时无法修改') });
@@ -345,47 +317,31 @@ window.__ModuleLoader__.load({
         borderRadius: 8, padding: '6px 8px', fontSize: 13, background: 'transparent',
         color: 'inherit', border: '1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35))',
       };
-      const buttonStyle = {
-        padding: '6px 14px', borderRadius: 8, fontSize: 13, cursor: busy ? 'default' : 'pointer',
-        border: '1px solid var(--dsw-alias-brand-primary, #4f7cff)',
-        background: 'var(--dsw-alias-brand-primary, #4f7cff)',
-        color: 'var(--dsw-alias-label-on-color, #fff)', opacity: busy ? 0.45 : 1,
-      };
 
       return h('div', { style: { marginBottom: 18 } },
-        h('div', { style: { fontWeight: 600, marginBottom: 4, fontSize: 13 } }, label),
-        hint !== undefined && hint !== null && h('div', { style: { color: 'var(--dsw-alias-label-secondary, inherit)', fontSize: 12, marginBottom: 8 } }, hint),
+        h('div', { style: { fontWeight: 600, marginBottom: 4, fontSize: 13 } },
+          t('threshold.label', null, '归档时间外推') + ' · ' + ageLabel(t, hours)),
+        h('div', { style: { color: 'var(--dsw-alias-label-secondary, inherit)', fontSize: 12, marginBottom: 8 } },
+          t('threshold.hint', null, '')),
         h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' } },
           h('input', {
-            type: 'number', min: 1, max: MAX_HOURS, value: amount, 'aria-label': label,
+            type: 'number', min: 1, max: MAX_HOURS, value: amount, 'aria-label': t('threshold.label', null, '归档时间外推'),
             onChange: (event) => setAmount(event.target.value), disabled: busy, style: { ...inputStyle, width: 90 },
           }),
           h('select', {
-            value: unit, onChange: (event) => setUnit(event.target.value), disabled: busy,
-            style: { ...inputStyle },
+            value: unit, onChange: (event) => setUnit(event.target.value), disabled: busy, style: { ...inputStyle },
           },
             h('option', { value: 'day' }, t('unit.day', null, '天')),
             h('option', { value: 'hour' }, t('unit.hour', null, '小时'))),
-          h('button', { type: 'button', disabled: busy, onClick: () => save(), style: buttonStyle }, saveLabel),
-          onReset !== undefined && onReset !== null && h('button', {
-            type: 'button', disabled: busy, onClick: () => {
-              setBusy(true);
-              onReset()
-                .then(() => {
-                  setBusy(false);
-                  setNote({ kind: 'ok', text: t('policy.saved', null, '已保存') });
-                })
-                .catch((error) => {
-                  setBusy(false);
-                  setNote({ kind: 'error', text: String(error?.message ?? error) });
-                });
-            },
+          h('button', {
+            type: 'button', disabled: busy, onClick: () => save(),
             style: {
               padding: '6px 14px', borderRadius: 8, fontSize: 13, cursor: busy ? 'default' : 'pointer',
-              border: '1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35))',
-              background: 'transparent', color: 'inherit', opacity: busy ? 0.45 : 1,
+              border: '1px solid var(--dsw-alias-brand-primary, #4f7cff)',
+              background: 'var(--dsw-alias-brand-primary, #4f7cff)',
+              color: 'var(--dsw-alias-label-on-color, #fff)', opacity: busy ? 0.45 : 1,
             },
-          }, resetLabel)),
+          }, t('threshold.save', null, '保存'))),
         note !== null && h('div', {
           role: 'status',
           style: {
@@ -436,7 +392,7 @@ window.__ModuleLoader__.load({
         return () => { alive.current = false; };
       }, []);
 
-      const { policy, error: policyError } = usePolicy(reloadKey);
+      const { hours, error: thresholdError } = useThreshold(reloadKey);
       // Recomputed every minute so the idle-age boundary and the per-row
       // ages stay true while the panel is open.
       const minuteTick = useMinuteTick();
@@ -451,27 +407,17 @@ window.__ModuleLoader__.load({
         ?? (workspaces.length > 0 ? workspaces[0] : undefined)
       ), [workspaces, selectedId]);
 
-      // Effective threshold of the selected workspace: its own override when
-      // present, otherwise the shared default. Declared before every consumer
-      // so no callback can reach it in its temporal dead zone.
-      const overrideHours = selected === undefined ? 0 : Number(policy.byWorkspace[selected.workspaceId]);
-      const hasOverride = Number.isFinite(overrideHours) && overrideHours >= 1;
-      const effectiveHours = hasOverride ? Math.floor(overrideHours) : policy.defaultHours;
+      const effectiveHours = Number.isFinite(hours) && hours >= 1 ? hours : DEFAULT_HOURS;
 
       const derived = React.useMemo(() => {
         const candidates = [];
         const restorable = [];
-        if (selected === undefined) return { candidates, restorable, total: 0, now: Date.now() };
+        if (selected === undefined) return { candidates, restorable, now: Date.now() };
         const now = Date.now();
         const cutoff = now - effectiveHours * 60 * 60 * 1000;
-        // Every member the workspace accounts for, whether or not it can be
-        // archived: the summary reports the whole group so the two lists
-        // below are visibly a partition of it.
-        let total = 0;
         for (const id of selected.sessionIds) {
           const row = summaries[id];
           if (row === undefined) continue;
-          total += 1;
           if (archivedSet.has(id)) {
             restorable.push(row);
             continue;
@@ -485,7 +431,7 @@ window.__ModuleLoader__.load({
           if (row.updatedAt > cutoff) continue;
           candidates.push(row);
         }
-        return { candidates, restorable, total, now };
+        return { candidates, restorable, now };
       }, [selected, summaries, archivedSet, effectiveHours, minuteTick]);
 
       async function runArchive() {
@@ -588,47 +534,19 @@ window.__ModuleLoader__.load({
       children.push(h('p', { key: 'desc', style: { margin: '0 0 20px', color: palette.subtext, fontSize: 12 } },
         t('section.description', null, '')));
 
-      // Default threshold row
       children.push(h(ThresholdEditor, {
-        key: 'default-policy',
+        key: 'threshold',
         t,
-        label: t('default.label', null, '默认阈值') + ' · ' + ageLabel(t, policy.defaultHours),
-        hint: t('default.hint', null, ''),
-        hours: policy.defaultHours,
-        saveLabel: t('default.save', null, '保存默认'),
-        onSave: (hours) => {
-          const api = policyApi();
+        hours: effectiveHours,
+        onSave: (next) => {
+          const api = thresholdApi();
           if (api === undefined) return Promise.reject(new Error(t('host.unavailable', null, '宿主配置服务未挂载')));
-          return Promise.resolve(api.setDefault({ hours })).then((r) => unwrap(r, 'setDefault')).then(() => setReloadKey(k => k + 1));
+          return Promise.resolve(api.setThreshold({ hours: next }))
+            .then((r) => unwrap(r, 'setThreshold'))
+            .then(() => setReloadKey(k => k + 1));
         },
       }));
 
-      // Selected workspace's own threshold row
-      children.push(h(ThresholdEditor, {
-        key: 'workspace-policy',
-        t,
-        label: t('workspace.label', { name: selected.title }, '阈值') + ' · '
-          + (hasOverride
-            ? t('workspace.own', null, '已单独设定') + ' ' + ageLabel(t, effectiveHours)
-            : t('workspace.follow', { hours: policy.defaultHours }, '跟随默认')),
-        hours: hasOverride ? effectiveHours : policy.defaultHours,
-        saveLabel: t('workspace.save', null, '保存此工作区'),
-        onSave: (hours) => {
-          const api = policyApi();
-          if (api === undefined) return Promise.reject(new Error(t('host.unavailable', null, '宿主配置服务未挂载')));
-          return Promise.resolve(api.setWorkspace({ workspaceId: selected.workspaceId, hours }))
-            .then((r) => unwrap(r, 'setWorkspace')).then(() => setReloadKey(k => k + 1));
-        },
-        onReset: hasOverride ? () => {
-          const api = policyApi();
-          if (api === undefined) return Promise.reject(new Error(t('host.unavailable', null, '宿主配置服务未挂载')));
-          return Promise.resolve(api.setWorkspace({ workspaceId: selected.workspaceId, hours: 0 }))
-            .then((r) => unwrap(r, 'setWorkspace')).then(() => setReloadKey(k => k + 1));
-        } : null,
-        resetLabel: t('workspace.reset', null, '恢复使用默认'),
-      }));
-
-      // Workspace picker
       children.push(h('label', { key: 'ws', style: { display: 'block', marginBottom: 16, maxWidth: 420 } },
         h('span', { style: { display: 'block', color: palette.subtext, marginBottom: 4, fontSize: 12 } }, t('panel.workspace', null, '工作区')),
         h('select', {
@@ -637,17 +555,6 @@ window.__ModuleLoader__.load({
           style: { width: '100%', boxSizing: 'border-box', borderRadius: 8, padding: '6px 8px', fontSize: 13, background: 'transparent', color: palette.text, border: '1px solid ' + palette.border },
         }, workspaces.map(item => h('option', { key: item.workspaceId, value: item.workspaceId }, optionLabel(item))))));
 
-      // One line telling the whole group's shape before either list is read.
-      children.push(h('div', {
-        key: 'summary',
-        style: { marginTop: -6, marginBottom: 14, color: palette.subtext, fontSize: 12 },
-      }, t('panel.summary', {
-        total: derived.total,
-        candidates: derived.candidates.length,
-        archived: derived.restorable.length,
-      }, '')));
-
-      // Candidates
       children.push(h('div', { key: 'cand', style: { marginBottom: 16 } },
         h('div', { style: sectionTitle },
           t('candidates.title', { age: ageLabel(t, effectiveHours) }, '可归档') + ' · ' + derived.candidates.length),
@@ -658,7 +565,6 @@ window.__ModuleLoader__.load({
               h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.displayTitle),
               h('span', { style: { flexShrink: 0 } }, relativeAge(t, row.updatedAt, derived.now)))))));
 
-      // Archived members
       children.push(h('div', { key: 'arch', style: { marginBottom: 16 } },
         h('div', { style: sectionTitle }, t('archived.title', null, '已归档（可恢复）') + ' · ' + derived.restorable.length),
         h('div', { style: { border: '1px solid ' + palette.border, borderRadius: 8, padding: '4px 10px', maxHeight: 180, overflowY: 'auto' } },
@@ -667,28 +573,26 @@ window.__ModuleLoader__.load({
             : derived.restorable.map(row => h('div', { key: row.id, style: rowStyle, title: row.id },
               h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.displayTitle))))));
 
-      // Actions
       children.push(h('div', { key: 'actions', style: { display: 'flex', gap: 10 } },
         h('button', {
           type: 'button', style: buttonStyle(busy === null && derived.candidates.length > 0, true),
           disabled: busy !== null || derived.candidates.length === 0,
           onClick: () => { void runArchive(); },
         }, busy === 'archive'
-            ? (progress !== null
-              ? t('progress.label', { done: progress.done, total: progress.total }, progress.done + ' / ' + progress.total)
-              : t('state.busyArchive', null, '正在归档…'))
-            : t('action.archive', null, '一键归档')),
+          ? (progress !== null
+            ? t('progress.label', { done: progress.done, total: progress.total }, progress.done + ' / ' + progress.total)
+            : t('state.busyArchive', null, '正在归档…'))
+          : t('action.archive', null, '一键归档')),
         h('button', {
           type: 'button', style: buttonStyle(busy === null && derived.restorable.length > 0, false),
           disabled: busy !== null || derived.restorable.length === 0,
           onClick: () => { void runRestore(); },
         }, busy === 'restore'
-            ? (progress !== null
-              ? t('progress.label', { done: progress.done, total: progress.total }, progress.done + ' / ' + progress.total)
-              : t('state.busyRestore', null, '正在恢复…'))
-            : t('action.restore', null, '一键恢复'))));
+          ? (progress !== null
+            ? t('progress.label', { done: progress.done, total: progress.total }, progress.done + ' / ' + progress.total)
+            : t('state.busyRestore', null, '正在恢复…'))
+          : t('action.restore', null, '一键恢复'))));
 
-      // Result
       if (result !== null) {
         const tone = result.failures.length > 0 ? palette.danger : palette.success;
         const lines = [];
@@ -711,11 +615,11 @@ window.__ModuleLoader__.load({
             failure.title + ' — ' + failure.message))));
       }
 
-      if (policyError !== null && policyError !== 'unmounted') {
+      if (thresholdError !== null && thresholdError !== 'unmounted') {
         children.push(h('div', {
-          key: 'policy-error', role: 'status',
+          key: 'threshold-error', role: 'status',
           style: { marginTop: 12, fontSize: 12, color: palette.danger },
-        }, policyError));
+        }, thresholdError));
       }
 
       return h('div', { style: { maxWidth: 640, width: '100%', boxSizing: 'border-box', padding: '4px 0 24px', color: palette.text, fontSize: 13, lineHeight: 1.5 } }, children);
@@ -758,7 +662,7 @@ window.__ModuleLoader__.load({
           return () => { for (const dispose of disposers) { try { dispose(); } catch (error) { /* already gone */ } } };
         }, 'workspace-archive.locale');
 
-        // One atomic mount for all three methods; a failure must not take the
+        // One atomic mount for both methods; a failure must not take the
         // section down with it, so the rejection is caught and reported.
         Promise.resolve(ctx.remote.$mount(MOUNT_CONTRIBUTION))
           .catch((error) => {

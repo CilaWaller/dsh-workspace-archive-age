@@ -1,5 +1,5 @@
 /**
- * Single source of truth for the threshold-policy Remote method surface.
+ * Single source of truth for the archive-threshold Remote method surface.
  *
  * Imported by:
  *   - `typert.host.js` (builds the host Typert manifest),
@@ -27,23 +27,12 @@ export const TYPE_BASE = `${PACKAGE}/types`
 /**
  * Method table: every entry is one Remote invocation.
  *
- *  - `getPolicy`   — the effective policy: the default threshold plus each
- *                    workspace's own override.
- *  - `setDefault`  — the threshold every workspace without its own uses.
- *  - `setWorkspace`— one workspace's own threshold; hours <= 0 removes the
- *                    override and returns that workspace to the default.
+ *  - `getThreshold` — the effective idle-age threshold.
+ *  - `setThreshold` — persist it (1 hour to 1 year).
  */
 export const METHODS = [
-  { method: 'getPolicy', params: [], result: 'Policy' },
-  { method: 'setDefault', params: [{ name: 'hours', type: 'number' }], result: 'Policy' },
-  {
-    method: 'setWorkspace',
-    params: [
-      { name: 'workspaceId', type: 'string' },
-      { name: 'hours', type: 'number' },
-    ],
-    result: 'Policy',
-  },
+  { method: 'getThreshold', params: [], result: 'Threshold' },
+  { method: 'setThreshold', params: [{ name: 'hours', type: 'number' }], result: 'Threshold' },
 ]
 
 export const METHOD_NAMES = METHODS.map((m) => m.method)

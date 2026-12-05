@@ -177,10 +177,111 @@ console.log('profile package.json updated')
     Remove-Item $src -Recurse -Force
     Write-Ok "removed $src"
   }
+  # A link: install leaves nothing in node_modules, but a file: install (this
+  # uninstaller's own output) leaves a real directory plus a .pnpm virtual
+  # store entry. Both must go, or the next install can resolve to the stale
+  # copy.
+  foreach ($p in @(
+    (Join-Path $ProfileDir "node_modules\$Name"),
+    (Join-Path $ProfileDir "node_modules\.pnpm\$Name*")
+  )) {
+    if (Test-Path $p) {
+      Remove-Item $p -Recurse -Force
+      Write-Ok ("removed " + $p.Replace($ProfileDir, '<profile>'))
+    }
+  }
   $pnpmExit = Invoke-Pnpm -Dir $ProfileDir
   if ($pnpmExit -ne 0) { throw "pnpm install exited with $pnpmExit" }
   Write-Ok 'uninstalled — restart DSH to finish'
   return
+}
+
+# ----------------------------------------------------------- purge old remains
+# An upgrade over a live install leaves traces under FOUR different names:
+# this package's own history (@local/workspace-archive, and the current
+# dsh-workspace-archive-age), plus whatever a previous run registered. Any
+# one of them is enough for the new install to resolve to a stale copy, or
+# for two plugin rows to fight over one settings section. So the install
+# starts by removing every trace it can reach, before anything is copied.
+Write-Step 'Purging old remains'
+$purgeNames = @(
+  $Name,
+  'workspace-archive',            # the original @local/workspace-archive row id
+  '@local/workspace-archive',     # the original package name
+  'workspace-archive-age'         # the v1.2 row id before the rename
+)
+
+# 1. The profile's package.json: dependency entries and bundle rows under any
+#    of the historical names. Node rewrites the file (2-space indent), with
+#    the same backup-restore the register step uses.
+$purgeScript = @'
+const fs = require('node:fs')
+const [file, namesFile] = process.argv.slice(2)
+const names = JSON.parse(fs.readFileSync(namesFile, 'utf8'))
+const raw = fs.readFileSync(file, 'utf8')
+const pkg = JSON.parse(raw)
+let changed = false
+for (const name of names) {
+  if (pkg.dependencies && name in pkg.dependencies) {
+    delete pkg.dependencies[name]
+    changed = true
+    console.log('dependency removed: ' + name)
+  }
+  const bundles = pkg?.dsh?.profile?.bundles
+  if (Array.isArray(bundles) && bundles.includes(name)) {
+    pkg.dsh.profile.bundles = bundles.filter((b) => b !== name)
+    changed = true
+    console.log('bundle row removed: ' + name)
+  }
+}
+if (changed) fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n')
+else console.log('profile package.json clean')
+'@
+$node = Get-NodeExe
+$purgeTmp = Join-Path $env:TEMP 'waa-purge.cjs'
+$purgeNamesTmp = Join-Path $env:TEMP 'waa-purge-names.json'
+[IO.File]::WriteAllText($purgeTmp, $purgeScript, (New-Object System.Text.UTF8Encoding($false)))
+# The name list travels by FILE, not argv: an array passed through the command
+# line loses its quotes on the way in, and JSON.parse sees [a,b,c] — exactly
+# the failure the smoke test caught.
+[IO.File]::WriteAllText($purgeNamesTmp, ($purgeNames | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+$purgeBackup = "$ProfilePkg.bak-waa-purge-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+Copy-Item $ProfilePkg $purgeBackup -Force
+try {
+  & $node $purgeTmp $ProfilePkg $purgeNamesTmp
+} finally {
+  Remove-Item $purgeTmp -ErrorAction SilentlyContinue
+  Remove-Item $purgeNamesTmp -ErrorAction SilentlyContinue
+}
+Write-Ok "backup: $purgeBackup"
+
+# 2. Copied sources under .profile-src for any historical name, and any
+#    dangling link in node_modules.
+foreach ($purgeName in $purgeNames) {
+  foreach ($p in @(
+    (Join-Path $ProfileDir ".profile-src\$purgeName"),
+    (Join-Path $ProfileDir "node_modules\$purgeName"),
+    (Join-Path $ProfileDir "node_modules\.pnpm\$purgeName*")
+  )) {
+    if (Test-Path $p) {
+      Remove-Item $p -Recurse -Force
+      Write-Ok ("removed " + $p.Replace($ProfileDir, '<profile>'))
+    }
+  }
+}
+
+# 3. Re-resolve node_modules so the purge is real before anything is copied.
+#    A -SkipInstall run copies and registers only; the user is told to run
+#    pnpm (or the install step later) before starting DSH.
+if (-not $SkipInstall) {
+  $pnpmExit = Invoke-Pnpm -Dir $ProfileDir
+  if ($pnpmExit -ne 0) {
+    Copy-Item $purgeBackup $ProfilePkg -Force
+    throw "purge re-install exited with $pnpmExit; profile package.json restored from backup"
+  }
+  Write-Ok 'node_modules re-resolved'
+} else {
+  Write-Warn '(-SkipInstall) node_modules NOT re-resolved — run pnpm install before starting DSH'
 }
 
 # ------------------------------------------------------------ file whitelist
