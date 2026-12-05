@@ -22,6 +22,7 @@
     "./icon": "./icon.svg"
   },
   "files": [
+    "package.json",
     "index.js",
     "client.js",
     "typert.host.js",
@@ -30,7 +31,12 @@
     "locale/*.json",
     "docs",
     "assets",
-    "icon.svg"
+    "icon.svg",
+    "INSTALL-Windows.ps1",
+    "INSTALL.md",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
