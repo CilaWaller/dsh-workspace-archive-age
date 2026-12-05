@@ -5,7 +5,7 @@
  * `ctx.remote.workspaceArchive` namespace with two methods:
  *
  *   - `getThreshold()` — the effective idle-age threshold;
- *   - `setThreshold({ hours })` — persist it (1 hour to 1 year).
+ *   - `setThreshold(hours)` — persist it (1 hour to 1 year).
  *
  * Every write goes through the config editor (`editor.edit(entry, ...)`) —
  * never by rewriting the profile's cordis.patch.yml, which belongs to the user
@@ -62,21 +62,23 @@ export function apply(ctx, config) {
     },
 
     /**
-     * Persist a new threshold.
-     * @param request - the requested value in hours.
+     * Persist a new threshold. The gateway dispatches POSITIONALLY — one
+     * argument per declared parameter, in order — so this receives the hour
+     * value directly, never a `{hours}` wrapper object.
+     * @param hours - the requested value in hours.
      * @returns the newly effective threshold.
      */
-    async setThreshold(request) {
+    async setThreshold(hours) {
       const editor = ctx.get('configEditor');
       if (entry === undefined || editor === undefined) {
         throw new Error('Configuration cannot be saved in this profile');
       }
-      const hours = clampHours(request?.hours);
-      if (hours <= 0) {
+      const clamped = clampHours(hours);
+      if (clamped <= 0) {
         throw new Error(`archive age must be between ${MIN_HOURS} and ${MAX_HOURS} hours`);
       }
       try {
-        await editor.edit(entry, (current) => ({ ...current, archiveAgeHours: hours }));
+        await editor.edit(entry, (current) => ({ ...current, archiveAgeHours: clamped }));
       } catch (error) {
         // A rejection or a missing editor is reported, never claimed as saved.
         throw new Error(`archive threshold not saved: ${error?.message ?? error}`);

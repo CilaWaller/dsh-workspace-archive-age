@@ -121,6 +121,75 @@ else ok('host provides the service');
 if (!/serviceKey: SERVICE_KEY/.test(hostSrc)) bad('the host does not declare the typertRemote binding');
 else ok('host declares the typertRemote binding');
 
+console.log('== remote call convention ==');
+// Generated client Remote APIs are POSITIONAL: call arguments map to
+// descriptor parameters by index (`setThreshold(24)`), and a wrapper object
+// (`setThreshold({hours: 24})`) travels as the wire value itself — the host
+// codec then rejects it with `wire field "..." failed boundary validation`.
+// Both sides were shipped wrong once; this check pins the convention.
+const hostClean = stripComments(hostSrc);
+const clientClean = stripComments(clientSrc);
+
+/** Text of the top-level arguments at the call site whose `(` is at `open`. */
+function argumentList(src, open) {
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '(') depth++;
+    else if (src[i] === ')') { depth--; if (depth === 0) {
+      const body = src.slice(open + 1, i);
+      if (body.trim() === '') return [];
+      const parts = [];
+      let part = '', d = 0;
+      for (const ch of body) {
+        if ('([{'.includes(ch)) d++;
+        else if (')]}'.includes(ch)) d--;
+        if (ch === ',' && d === 0) { parts.push(part.trim()); part = ''; }
+        else part += ch;
+      }
+      parts.push(part.trim());
+      return parts;
+    } }
+  }
+  return null;
+}
+
+/** Declared parameter count per method, parsed from methods.js. */
+const methodsClean = stripComments(methodsSrc);
+const paramCount = {};
+for (const m of methodsClean.matchAll(/method: '(\w+)', params: \[([^\]]*)\]/g)) {
+  paramCount[m[1]] = (m[2].match(/name:/g) ?? []).length;
+}
+
+for (const call of clientClean.matchAll(/\bapi\.(\w+)\s*\(/g)) {
+  const name = call[1];
+  if (!(name in paramCount)) continue; // not a mounted method (e.g. a stub)
+  const args = argumentList(clientClean, call.index + call[0].length - 1);
+  if (args === null) { bad(name + ': could not parse the call site'); continue; }
+  const declared = paramCount[name];
+  if (declared === 0) {
+    if (args.length !== 0) bad(name + ' takes no parameters but is called with ' + args.length + ' argument(s)');
+    else ok(name + ' called with no arguments');
+    continue;
+  }
+  if (/^[{[]/.test(args[0])) {
+    bad(name + ' is called with an object/array first argument — Remote calls are POSITIONAL; pass the value itself');
+    continue;
+  }
+  if (args.length !== declared) bad(name + ' called with ' + args.length + ' argument(s) but the descriptor declares ' + declared);
+  else ok(name + ' called positionally with ' + declared + ' argument(s)');
+}
+
+for (const name of Object.keys(paramCount)) {
+  const declared = paramCount[name];
+  const at = hostClean.search(new RegExp('\\b' + name + '\\s*\\('));
+  if (at < 0) continue; // missing implementation is reported by the surface check
+  const params = argumentList(hostClean, hostClean.indexOf('(', at));
+  if (params === null) { bad(name + ': could not parse the host signature'); continue; }
+  if (params.length !== declared) bad('host ' + name + ' takes ' + params.length + ' parameter(s) but the descriptor declares ' + declared);
+  else if (declared > 0 && /^[{[]/.test(params[0])) bad('host ' + name + ' takes a wrapper object — the gateway dispatches POSITIONALLY');
+  else ok('host ' + name + ' takes ' + declared + ' positional parameter(s)');
+}
+
 console.log('== dictionaries ==');
 const dictOf = (name) => {
   const start = clientSrc.indexOf('const ' + name + ' = {');

@@ -547,7 +547,17 @@ window.__ModuleLoader__.load({
         onSave: (next) => {
           const api = thresholdApi();
           if (api === undefined) return Promise.reject(new Error(t('host.unavailable', null, '宿主配置服务未挂载')));
-          return Promise.resolve(api.setThreshold({ hours: next }))
+          // Remote calls are POSITIONAL: generated client APIs map call
+          // arguments to descriptor parameters by index, so this must be
+          // `setThreshold(next)`, never `setThreshold({ hours: next })`.
+          // An object here becomes wire `{hours: {hours: n}}` and the gateway
+          // rejects it with `wire field "hours" failed boundary validation`.
+          // Remote calls are POSITIONAL: generated client APIs map call
+          // arguments to descriptor parameters by index, so this must be
+          // `setThreshold(next)`, never `setThreshold({ hours: next })`.
+          // An object here becomes wire `{hours: {hours: n}}` and the gateway
+          // rejects it with `wire field "hours" failed boundary validation`.
+          return Promise.resolve(api.setThreshold(next))
             .then((r) => unwrap(r, 'setThreshold'))
             .then(() => setReloadKey(k => k + 1));
         },

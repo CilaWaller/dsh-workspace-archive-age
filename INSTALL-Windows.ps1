@@ -412,6 +412,6 @@ Write-Warn 'the Host half only loads in a fresh process.'
 Write-Ok "Then open Settings > Workspace archive (设置 > 工作区归档)."
 Write-Host ''
 Write-Host 'To try it:' -ForegroundColor Cyan
-Write-Host '  1. Set the default threshold (presets 1/7/30 days, or custom in hours or days).'
-Write-Host '  2. Pick a workspace and give it a threshold of its own, or leave it on the default.'
+Write-Host '  1. Set the idle-age threshold (a number with a days/hours unit).'
+Write-Host '  2. Pick a workspace in the dropdown.'
 Write-Host '  3. Read the two lists, then press Archive now / Restore all.'
