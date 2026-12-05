@@ -1,0 +1,93 @@
+{
+    "title":  {
+                  "en":  "Workspace Archive Plugins",
+                  "zh":  "工作区归档插件"
+              },
+    "format":  1,
+    "description":  {
+                        "en":  "Plugins for archiving and restoring workspace conversations.",
+                        "zh":  "归档与恢复工作区对话的插件。"
+                    },
+    "plugins":  [
+                    {
+                        "description":  {
+                                            "en":  "One-click archive and restore for DSH workspace conversations, with one configurable idle-age threshold.",
+                                            "zh":  "一键归档与恢复 DSH 工作区对话，闲置阈值全局可配。"
+                                        },
+                        "metadata":  {
+                                         "labels":  [
+                                                        "workspace",
+                                                        "archive"
+                                                    ],
+                                         "category":  "session",
+                                         "sortKeys":  {
+                                                          "published":  1796482632
+                                                      },
+                                         "keywords":  [
+                                                          "workspace",
+                                                          "session",
+                                                          "archive",
+                                                          "restore"
+                                                      ]
+                                     },
+                        "versions":  [
+                                         {
+                                             "publishTimestamp":  1796482632,
+                                             "source":  {
+                                                            "url":  "https://github.com/CilaWaller/dsh-workspace-archive-age",
+                                                            "commit":  "3dfda177cd150209f09563978c4f6a2553f214ad",
+                                                            "type":  "git"
+                                                        },
+                                             "engines":  {
+                                                             "dsh":  "\u003e=0.2.0"
+                                                         },
+                                             "version":  "1.4.2"
+                                         }
+                                     ],
+                        "icon":  "https://raw.githubusercontent.com/CilaWaller/dsh-workspace-archive-age/main/assets/icon-180.png",
+                        "name":  "dsh-workspace-archive-age",
+                        "homepage":  "https://github.com/CilaWaller/dsh-workspace-archive-age",
+                        "author":  "CilaWaller",
+                        "repository":  {
+                                           "url":  "https://github.com/CilaWaller/dsh-workspace-archive-age"
+                                       },
+                        "title":  {
+                                      "en":  "Workspace archive",
+                                      "zh":  "工作区归档"
+                                  }
+                    }
+                ],
+    "metadata":  {
+                     "categories":  {
+                                        "session":  {
+                                                        "title":  {
+                                                                      "en":  "Session",
+                                                                      "zh":  "会话"
+                                                                  }
+                                                    }
+                                    },
+                     "labels":  {
+                                    "archive":  {
+                                                    "title":  {
+                                                                  "en":  "Archive",
+                                                                  "zh":  "归档"
+                                                              }
+                                                },
+                                    "workspace":  {
+                                                      "title":  {
+                                                                    "en":  "Workspace",
+                                                                    "zh":  "工作区"
+                                                                }
+                                                  }
+                                },
+                     "sortKeys":  {
+                                      "published":  {
+                                                        "order":  "desc",
+                                                        "title":  {
+                                                                      "en":  "Published",
+                                                                      "zh":  "发布时间"
+                                                                  }
+                                                    }
+                                  }
+                 }
+}
