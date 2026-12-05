@@ -51,6 +51,7 @@ window.__ModuleLoader__.load({
       'workspace.reset': '恢复使用默认',
       'policy.saved': '已保存',
       'panel.workspace': '工作区',
+      'panel.summary': '共 {total} 个会话 · {candidates} 个可归档 · {archived} 个已归档',
       'candidates.title': '可归档（超过 {age} · 未运行）',
       'archived.title': '已归档（可恢复）',
       'action.archive': '一键归档',
@@ -59,7 +60,9 @@ window.__ModuleLoader__.load({
       'state.busyRestore': '正在恢复…',
       'result.archived': '已归档 {n} 个会话',
       'result.restored': '已恢复 {n} 个会话',
+      'result.partial': '（共 {total} 个）',
       'result.failed': '{n} 个失败',
+      'progress.label': '{done} / {total}',
       'result.refused': '运行中被拒绝',
       'empty.noCandidates': '没有满足条件的会话',
       'empty.noArchived': '没有已归档会话',
@@ -86,6 +89,7 @@ window.__ModuleLoader__.load({
       'workspace.reset': 'Use the default again',
       'policy.saved': 'Saved',
       'panel.workspace': 'Workspace',
+      'panel.summary': '{total} conversations · {candidates} archivable · {archived} archived',
       'candidates.title': 'Archivable (past {age} · not running)',
       'archived.title': 'Archived (restorable)',
       'action.archive': 'Archive now',
@@ -94,7 +98,9 @@ window.__ModuleLoader__.load({
       'state.busyRestore': 'Restoring…',
       'result.archived': 'Archived {n} sessions',
       'result.restored': 'Restored {n} sessions',
+      'result.partial': '(of {total})',
       'result.failed': '{n} failed',
+      'progress.label': '{done} / {total}',
       'result.refused': 'refused: still running',
       'empty.noCandidates': 'No sessions meet the conditions',
       'empty.noArchived': 'No archived sessions',
@@ -231,6 +237,24 @@ window.__ModuleLoader__.load({
         source.subscribe(() => setTick(tick => tick + 1))
       ), [source]);
       return source.getSnapshot();
+    }
+
+    /**
+     * A low-frequency clock so a threshold that is measured in hours does
+     * not freeze at the moment the panel was opened: without it, a Session
+     * that crosses the line while the panel sits idle stays out of the list
+     * until something else re-renders it.
+     *
+     * One minute is the finest grain the UI can show, so a tick per minute is
+     * both enough and cheap — the panel is a settings page, not a live view.
+     */
+    function useMinuteTick() {
+      const [tick, setTick] = React.useState(0);
+      React.useEffect(() => {
+        const timer = setInterval(() => setTick(value => value + 1), 60_000);
+        return () => clearInterval(timer);
+      }, []);
+      return tick;
     }
 
     /** Normalise a policy snapshot from the Host. */
@@ -373,6 +397,26 @@ window.__ModuleLoader__.load({
         }, note.text));
     }
 
+    /**
+     * The archive/unarchive face to use.
+     *
+     * `ctx.uiWorkspace.archiveSession` is `ctx.workspaces.archiveSession` plus
+     * one behaviour that matters here: when the archived Session is the one
+     * the user is looking at, the main view is cleared. Archiving through the
+     * lower-level face instead leaves the view on a conversation that is now
+     * archived and unopenable — the state DSH's own `archivedNotOpenable`
+     * notice exists for. A bulk archive is exactly where this shows up.
+     *
+     * `ctx.get` rather than `ctx.uiWorkspace`: the UI face is a committed
+     * service, but reading it through `get` keeps this plugin from waiting on
+     * a service it does not strictly need, and the fallback keeps it working
+     * in a composition that ships the workspace controller without the UI.
+     */
+    function archiveFace() {
+      const ui = ctx.get('uiWorkspace');
+      return ui !== undefined && typeof ui.archiveSession === 'function' ? ui : ctx.workspaces;
+    }
+
     function WorkspaceArchiveSection() {
       useLocaleTick(locale);
       const wsSnapshot = useSource(ctx.workspaces.list);
@@ -383,8 +427,19 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(null);
       const [result, setResult] = React.useState(null);
       const [reloadKey, setReloadKey] = React.useState(0);
+      const [progress, setProgress] = React.useState(null);
+      // A batch can outlive the panel (the user closes Settings mid-run), and
+      // setting state after unmount is a warning React will keep printing.
+      const alive = React.useRef(true);
+      React.useEffect(() => {
+        alive.current = true;
+        return () => { alive.current = false; };
+      }, []);
 
       const { policy, error: policyError } = usePolicy(reloadKey);
+      // Recomputed every minute so the idle-age boundary and the per-row
+      // ages stay true while the panel is open.
+      const minuteTick = useMinuteTick();
 
       const workspaces = wsSnapshot.items;
       const ready = wsSnapshot.phase === 'ready' && sessionList.phase === 'ready';
@@ -406,12 +461,17 @@ window.__ModuleLoader__.load({
       const derived = React.useMemo(() => {
         const candidates = [];
         const restorable = [];
-        if (selected === undefined) return { candidates, restorable };
+        if (selected === undefined) return { candidates, restorable, total: 0, now: Date.now() };
         const now = Date.now();
         const cutoff = now - effectiveHours * 60 * 60 * 1000;
+        // Every member the workspace accounts for, whether or not it can be
+        // archived: the summary reports the whole group so the two lists
+        // below are visibly a partition of it.
+        let total = 0;
         for (const id of selected.sessionIds) {
           const row = summaries[id];
           if (row === undefined) continue;
+          total += 1;
           if (archivedSet.has(id)) {
             restorable.push(row);
             continue;
@@ -425,8 +485,8 @@ window.__ModuleLoader__.load({
           if (row.updatedAt > cutoff) continue;
           candidates.push(row);
         }
-        return { candidates, restorable };
-      }, [selected, summaries, archivedSet, effectiveHours]);
+        return { candidates, restorable, total, now };
+      }, [selected, summaries, archivedSet, effectiveHours, minuteTick]);
 
       async function runArchive() {
         if (busy !== null) return;
@@ -434,10 +494,14 @@ window.__ModuleLoader__.load({
         setResult(null);
         let archived = 0;
         const failures = [];
+        const face = archiveFace();
         for (const row of derived.candidates) {
           try {
-            await ctx.workspaces.archiveSession(row.id);
+            await face.archiveSession(row.id);
             archived += 1;
+            // Progress after every row: a batch over a large workspace takes
+            // long enough that a frozen counter reads as a hung app.
+            if (alive.current) setProgress({ done: archived, total: derived.candidates.length });
           } catch (error) {
             const code = error && error.rpcError ? error.rpcError.code : undefined;
             failures.push({
@@ -448,8 +512,10 @@ window.__ModuleLoader__.load({
             });
           }
         }
+        if (!alive.current) return;
         setBusy(null);
-        setResult({ kind: 'archive', ok: archived, failures });
+        setProgress(null);
+        setResult({ kind: 'archive', ok: archived, total: derived.candidates.length, failures });
       }
 
       async function runRestore() {
@@ -458,10 +524,12 @@ window.__ModuleLoader__.load({
         setResult(null);
         let restored = 0;
         const failures = [];
+        const face = archiveFace();
         for (const row of derived.restorable) {
           try {
-            await ctx.workspaces.unarchiveSession(row.id);
+            await face.unarchiveSession(row.id);
             restored += 1;
+            if (alive.current) setProgress({ done: restored, total: derived.restorable.length });
           } catch (error) {
             failures.push({
               title: row.displayTitle,
@@ -469,8 +537,10 @@ window.__ModuleLoader__.load({
             });
           }
         }
+        if (!alive.current) return;
         setBusy(null);
-        setResult({ kind: 'restore', ok: restored, failures });
+        setProgress(null);
+        setResult({ kind: 'restore', ok: restored, total: derived.restorable.length, failures });
       }
 
       const palette = {
@@ -567,6 +637,16 @@ window.__ModuleLoader__.load({
           style: { width: '100%', boxSizing: 'border-box', borderRadius: 8, padding: '6px 8px', fontSize: 13, background: 'transparent', color: palette.text, border: '1px solid ' + palette.border },
         }, workspaces.map(item => h('option', { key: item.workspaceId, value: item.workspaceId }, optionLabel(item))))));
 
+      // One line telling the whole group's shape before either list is read.
+      children.push(h('div', {
+        key: 'summary',
+        style: { marginTop: -6, marginBottom: 14, color: palette.subtext, fontSize: 12 },
+      }, t('panel.summary', {
+        total: derived.total,
+        candidates: derived.candidates.length,
+        archived: derived.restorable.length,
+      }, '')));
+
       // Candidates
       children.push(h('div', { key: 'cand', style: { marginBottom: 16 } },
         h('div', { style: sectionTitle },
@@ -576,7 +656,7 @@ window.__ModuleLoader__.load({
             ? h('div', { style: rowStyle }, t('empty.noCandidates', null, '没有满足条件的会话'))
             : derived.candidates.map(row => h('div', { key: row.id, style: rowStyle, title: row.id },
               h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.displayTitle),
-              h('span', { style: { flexShrink: 0 } }, relativeAge(t, row.updatedAt, Date.now())))))));
+              h('span', { style: { flexShrink: 0 } }, relativeAge(t, row.updatedAt, derived.now)))))));
 
       // Archived members
       children.push(h('div', { key: 'arch', style: { marginBottom: 16 } },
@@ -593,19 +673,34 @@ window.__ModuleLoader__.load({
           type: 'button', style: buttonStyle(busy === null && derived.candidates.length > 0, true),
           disabled: busy !== null || derived.candidates.length === 0,
           onClick: () => { void runArchive(); },
-        }, busy === 'archive' ? t('state.busyArchive', null, '正在归档…') : t('action.archive', null, '一键归档')),
+        }, busy === 'archive'
+            ? (progress !== null
+              ? t('progress.label', { done: progress.done, total: progress.total }, progress.done + ' / ' + progress.total)
+              : t('state.busyArchive', null, '正在归档…'))
+            : t('action.archive', null, '一键归档')),
         h('button', {
           type: 'button', style: buttonStyle(busy === null && derived.restorable.length > 0, false),
           disabled: busy !== null || derived.restorable.length === 0,
           onClick: () => { void runRestore(); },
-        }, busy === 'restore' ? t('state.busyRestore', null, '正在恢复…') : t('action.restore', null, '一键恢复'))));
+        }, busy === 'restore'
+            ? (progress !== null
+              ? t('progress.label', { done: progress.done, total: progress.total }, progress.done + ' / ' + progress.total)
+              : t('state.busyRestore', null, '正在恢复…'))
+            : t('action.restore', null, '一键恢复'))));
 
       // Result
       if (result !== null) {
         const tone = result.failures.length > 0 ? palette.danger : palette.success;
         const lines = [];
-        if (result.kind === 'archive' && result.ok > 0) lines.push(t('result.archived', { n: result.ok }, '已归档 ' + result.ok + ' 个会话'));
-        if (result.kind === 'restore' && result.ok > 0) lines.push(t('result.restored', { n: result.ok }, '已恢复 ' + result.ok + ' 个会话'));
+        const ofTotal = result.total !== undefined && result.total !== result.ok
+          ? ' ' + t('result.partial', { total: result.total }, '（共 ' + result.total + ' 个）')
+          : '';
+        if (result.kind === 'archive' && result.ok > 0) {
+          lines.push(t('result.archived', { n: result.ok }, '已归档 ' + result.ok + ' 个会话') + ofTotal);
+        }
+        if (result.kind === 'restore' && result.ok > 0) {
+          lines.push(t('result.restored', { n: result.ok }, '已恢复 ' + result.ok + ' 个会话') + ofTotal);
+        }
         if (result.failures.length > 0) lines.push(t('result.failed', { n: result.failures.length }, result.failures.length + ' 个失败'));
         children.push(h('div', {
           key: 'result', role: 'status',

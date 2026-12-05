@@ -1,0 +1,162 @@
+// Source-contract checks for dsh-workspace-archive-age.
+//
+//   node test/audit.cjs
+//
+// These are not unit tests: they assert that the source still says what the
+// plugin's behaviour depends on. Every check here exists because its absence
+// broke something once.
+//
+// The `ctx` audit is here because of a real defect: the client read
+// `ctx.remote` without declaring `remote` in its inject list, so the bundle
+// failed at apply() with "cannot get property 'remote' without inject" —
+// while every syntax and contract check was green. Nothing short of walking
+// the source catches that.
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const DIR = path.resolve(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(DIR, rel), 'utf8');
+
+let failed = false;
+const ok = (msg) => console.log('  ok   ' + msg);
+const bad = (msg) => { failed = true; console.log('  FAIL ' + msg); };
+
+// Comments can mention `ctx.remote` in prose; that is not a property read.
+const stripComments = (src) => src
+  .replace(/\/\*[\s\S]*?\*\//g, ' ')
+  .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
+
+console.log('== syntax ==');
+for (const file of ['client.js', 'index.js', 'methods.js', 'typert.host.js']) {
+  try {
+    // A module parse is what the loader does; the script parse is a fallback
+    // for environments without --experimental-vm-modules.
+    if (vm.SourceTextModule) new vm.SourceTextModule(read(file), { identifier: file });
+    else new vm.Script(read(file), { filename: file });
+    ok(file);
+  } catch (error) {
+    bad(file + ': ' + error.message);
+  }
+}
+
+console.log('== context properties vs inject ==');
+const BUILTIN = new Set([
+  'ctx', 'effect', 'effects', 'logger', 'plugin', 'plugins', 'inject', 'provide',
+  'reflect', 'events', 'parallel', 'waterfall', 'fiber', 'setTimeout', 'setInterval',
+  'clearTimeout', 'clearInterval', 'get', 'ready', 'on', 'off', 'state', 'config',
+  'entry', 'root', 'parent', 'scope', 'app', 'emitter',
+]);
+const propsOf = (raw) => {
+  const out = new Set();
+  for (const m of stripComments(raw).matchAll(/\b(?:ctx|hostCtx)\.([A-Za-z_$][\w$]*)/g)) out.add(m[1]);
+  return out;
+};
+const injectOf = (raw) => {
+  const m = /inject:\s*\[([^\]]*)\]/.exec(stripComments(raw));
+  return m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [];
+};
+
+for (const [label, file] of [['client', 'client.js'], ['host', 'index.js']]) {
+  const src = read(file);
+  const declared = injectOf(src);
+  const reached = new Set();
+  for (const m of stripComments(src).matchAll(/\bctx\.get\('([^']+)'\)/g)) reached.add(m[1]);
+  for (const prop of propsOf(src)) {
+    if (BUILTIN.has(prop) || declared.includes(prop) || reached.has(prop)) continue;
+    bad(label + ' reads ctx.' + prop + ' without declaring it in inject');
+  }
+  ok(label + ': ' + (declared.length ? declared.join(', ') : 'no service inject needed'));
+}
+
+console.log('== remote surface ==');
+const methodsSrc = read('methods.js');
+const clientSrc = read('client.js');
+const hostSrc = read('index.js');
+const table = [...methodsSrc.matchAll(/method: '(\w+)'/g)].map((m) => m[1]);
+const declared = [...clientSrc.matchAll(/desc\('(\w+)'/g)].map((m) => m[1]);
+for (const name of new Set([...table, ...declared])) {
+  if (!table.includes(name)) bad(name + ' mounted by the client but absent from methods.js');
+  else if (!declared.includes(name)) bad(name + ' in methods.js but never mounted by the client');
+  else if (!new RegExp('\\b' + name + '\\s*\\(').test(hostSrc)) bad(name + ' declared but not implemented by the host service');
+  else ok('method ' + name + ': declared, mounted, implemented');
+}
+if (!/ctx\.remote\.\$mount/.test(stripComments(clientSrc))) bad('the client never calls ctx.remote.$mount');
+else ok('client mounts its contribution');
+if (!/provide\(SERVICE_KEY, service\)/.test(hostSrc)) bad('the host never provides the service');
+else ok('host provides the service');
+if (!/serviceKey: SERVICE_KEY/.test(hostSrc)) bad('the host does not declare the typertRemote binding');
+else ok('host declares the typertRemote binding');
+
+console.log('== dictionaries ==');
+const dictOf = (name) => {
+  const start = clientSrc.indexOf('const ' + name + ' = {');
+  const end = clientSrc.indexOf('\n    };', start);
+  return [...clientSrc.slice(start, end).matchAll(/^\s*'([^']+)':/gm)].map((m) => m[1]);
+};
+const zh = dictOf('DICT_ZH');
+const en = dictOf('DICT_EN');
+const gap = zh.filter((k) => !en.includes(k)).concat(en.filter((k) => !zh.includes(k)));
+if (gap.length) bad('zh/en key sets differ: ' + gap.join(', '));
+else ok(zh.length + ' keys, zh/en parity');
+
+console.log('== theme tokens ==');
+const LEGAL = new Set([
+  '--dsw-alias-bg-layer-1', '--dsw-alias-border-l1', '--dsw-alias-label-primary',
+  '--dsw-alias-label-secondary', '--dsw-alias-label-on-color', '--dsw-alias-brand-primary',
+  '--dsw-alias-state-error-primary', '--dsw-alias-state-success-primary',
+]);
+const used = [...new Set([...clientSrc.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))];
+const unknown = used.filter((token) => !LEGAL.has(token));
+if (unknown.length) bad('unknown theme tokens: ' + unknown.join(', '));
+else ok(used.length + ' tokens, all real');
+
+console.log('== identity ==');
+const pkg = JSON.parse(read('package.json'));
+const name = pkg.name;
+const ids = [
+  ['module id', /window\.__ModuleLoader__\.load\(\{\s*id: '([^']+)'/, clientSrc],
+  ['descriptor package', /package: '([^']+)'/, clientSrc],
+  ['methods PACKAGE', /export const PACKAGE = '([^']+)'/, methodsSrc],
+  ['patch name', /name:\s*'([^']+)'/, read('cordis.patch.yml')],
+];
+for (const [label, re, hay] of ids) {
+  const m = re.exec(hay);
+  if (!m || m[1] !== name) bad(label + ' = ' + (m ? m[1] : '?') + ', expected ' + name);
+  else ok(label + ' = ' + name);
+}
+const sectionId = /name: 'settings\.section',\s*id: '([^']+)'/s.exec(clientSrc);
+const iconId = /name: 'settings\.section\.icon',\s*id: '([^']+)'/s.exec(clientSrc);
+if (!sectionId || !iconId || sectionId[1] !== iconId[1]) bad('section and icon slot ids differ');
+else ok('section/icon slot id = ' + sectionId[1]);
+
+console.log('== manifest ==');
+const present = [];
+const walk = (d, prefix) => {
+  for (const n of fs.readdirSync(d)) {
+    const p = path.join(d, n);
+    if (fs.statSync(p).isDirectory()) { walk(p, prefix + n + '/'); continue; }
+    present.push(prefix + n);
+  }
+};
+walk(DIR, '');
+const missing = [];
+for (const entry of [...pkg.files, 'package.json']) {
+  if (entry.includes('*')) {
+    const re = new RegExp('^' + entry.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+') + '$');
+    if (!present.some((r) => re.test(r))) missing.push(entry);
+  } else if (!fs.existsSync(path.join(DIR, entry))) missing.push(entry);
+}
+if (missing.length) bad('files manifest lists missing entries: ' + missing.join(', '));
+else ok(pkg.files.length + ' manifest entries present');
+
+console.log('== locale metadata ==');
+for (const loc of ['en', 'zh']) {
+  const meta = JSON.parse(read('locale/' + loc + '.json')).meta;
+  if (!meta || !meta.title || !meta.description || !meta.detail) bad('locale/' + loc + '.json lacks meta.title/description/detail');
+  else if (!fs.existsSync(path.join(DIR, meta.detail))) bad('locale/' + loc + '.json points at a missing ' + meta.detail);
+  else ok('locale/' + loc + ' -> ' + meta.detail);
+}
+
+console.log(failed ? '\nRESULT: FAIL' : '\nRESULT: ALL OK');
+process.exit(failed ? 1 : 0);

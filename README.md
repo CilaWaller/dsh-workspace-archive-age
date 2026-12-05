@@ -8,7 +8,9 @@ DeepSeek Harness ships archiving as a per-session action and refuses to archive 
 - **archive in one click** every qualifying conversation, or **restore in one click** every archived conversation of that workspace;
 - **set the threshold per workspace**: a default for workspaces without one plus an override for each one, in hours or days from 1 hour to 1 year.
 
-Archiving is always reversible and never deletes anything: it calls the built-in `workspaceController.archiveSession` / `unarchiveSession` verbs, which keep the session log, the workspace membership, and the manual order — restoring returns a conversation to its recorded position.
+Archiving is always reversible and never deletes anything: it calls the built-in workspace archive/unarchive verbs, which keep the session log, the workspace membership, and the manual order — restoring returns a conversation to its recorded position.
+
+The archive goes through the UI layer's own verb, so archiving the conversation you are currently reading moves the main view away from it instead of leaving you on a conversation that is now archived and unopenable.
 
 ## Install
 
@@ -26,9 +28,13 @@ Or from a local clone: copy this directory somewhere and install it with **Plugi
 2. Open **Settings → Workspace archive** (`工作区归档`) — the section sits after the shipped ones in the settings navigation.
 3. **Default threshold** — used by every workspace that has no threshold of its own. Presets 1 / 7 / 30 days, or a custom amount in hours or days (1 hour – 1 year). Save.
 4. **"<workspace>" threshold** — the workspace chosen in the dropdown below can carry its own threshold; the row states whether it follows the default or has its own. **Use the default again** clears the override.
-5. Choose the workspace, read the two lists, then press **Archive now** / **Restore all**. The outcome — how many succeeded and, per conversation, why one failed — is reported under the buttons.
+5. Choose the workspace, read the two lists, then press **Archive now** / **Restore all**. The outcome — how many succeeded and, per conversation, why one failed — is reported under the buttons; a running batch shows a `done / total` counter on the button.
+
+A summary line gives the whole group's shape at a glance: `N conversations · M archivable · K archived`.
 
 Both thresholds live in your profile configuration, so they survive a restart, another browser, and another machine on the same profile.
+
+The threshold is measured in hours, and the panel recomputes it every minute while it stays open — a conversation that crosses the line appears in the archivable list on its own.
 
 ## What is archived
 
@@ -53,6 +59,25 @@ Conversations that are busy, recent, pinned-visible in the list, or already arch
 | `locale/*.json` | English and Simplified Chinese copy, plus plugin display metadata |
 | `docs/DETAIL.md` | The detail document Plugin Manager renders for this bundle |
 | `icon.svg` / `assets/icon-180.png` | Plugin Manager icon and the storefront bitmap |
+
+## Tests
+
+```bash
+npm test
+```
+
+`test/audit.cjs` is a source-contract check, not a unit test: it asserts that
+the source still says what the behaviour depends on — every `ctx.<property>`
+read is declared in `inject`, every Remote method is in the table, mounted by
+the client and implemented by the host, the two dictionaries have the same
+keys, no theme token is invented, and the package identity is consistent
+across the module id, the descriptor package, the Typert package and the
+patch row.
+
+The `ctx` check exists because of a real defect: the client read `ctx.remote`
+without declaring `remote` in its inject list, so the bundle failed at
+`apply()` with `cannot get property "remote" without inject` — while every
+other check was green. Nothing short of walking the source catches that.
 
 ## Remote surface
 
