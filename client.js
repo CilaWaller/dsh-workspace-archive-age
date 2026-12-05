@@ -645,7 +645,10 @@ window.__ModuleLoader__.load({
     });
 
     return {
-      inject: ['slots', 'workspaces', 'sessions', 'locale'],
+      // 'remote' must be declared to reach ctx.remote at all — Cordis refuses
+      // the property without it ("cannot get property 'remote' without
+      // inject"), which is also what $mount and ctx.get('remote.<ns>') need.
+      inject: ['remote', 'slots', 'workspaces', 'sessions', 'locale'],
       apply(ctx) {
         hostCtx = ctx;
         locale = ctx.locale;
