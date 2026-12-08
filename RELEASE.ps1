@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Build the distribution zip and copy it to a drop folder (default Z:\).
 
@@ -8,9 +8,16 @@
   differs from what was just built is the failure this guard exists for — a
   stale archive sitting in the drop folder looks exactly like a fresh one.
 
-  The archive name carries the version from package.json, so a new version
-  lands beside the old one instead of overwriting it silently:
-  dsh-workspace-archive-age-<version>.zip
+  The archive name carries the version from package.json AND the short commit
+  it was built from, so a new build lands beside the old one instead of
+  overwriting it silently:
+  dsh-workspace-archive-age-<version>+<shortsha>.zip
+
+  The commit is part of the name because the version alone is not unique. The
+  version only changes when somebody edits package.json, so every build
+  between two version bumps wrote the same filename — and a stale archive
+  sitting in the drop folder is indistinguishable from a fresh one by name or
+  size. The short SHA makes each build unique by construction.
 
 .PARAMETER Destination
   Folder to drop the archive in. Defaults to Z:\.
@@ -54,9 +61,29 @@ $version = [string]$pkg.version
 if ([string]::IsNullOrEmpty($version)) { throw 'package.json carries no version' }
 Write-Ok "package : $Name $version  ($SourceDir)"
 
+# ---------------------------------------------------------------------- build
+# The build identity, so the archive name is unique by construction.
+#
+# A native command's stderr becomes an error record, and $ErrorActionPreference
+# is 'Stop' in this script: git's warnings would abort the build before it
+# packed anything. The preference is lowered for the call and restored after,
+# and the exit code is checked explicitly rather than trusted.
+$build = 'nogit'
+$previousPreference = $ErrorActionPreference
+try {
+  $ErrorActionPreference = 'Continue'
+  $sha = (& git -C $SourceDir rev-parse --short HEAD 2>$null | Select-Object -First 1)
+  if ($LASTEXITCODE -eq 0 -and $sha) { $build = ([string]$sha).Trim() }
+} catch {
+  $build = 'nogit'
+} finally {
+  $ErrorActionPreference = $previousPreference
+}
+Write-Ok "build   : $build"
+
 # ------------------------------------------------------------------ staging
 $stage = Join-Path $env:TEMP "$Name-stage"
-$zipName = "$Name-$version.zip"
+$zipName = "$Name-$version+$build.zip"
 $zipPath = Join-Path $stage $zipName
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
